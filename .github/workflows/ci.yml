@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - run: pytest -q
+
+  # Regenerate the model card on every run and publish the decision table.
+  # A model card checked in by hand goes stale the first time anyone retunes
+  # a hyperparameter; one produced by the pipeline cannot.
+  model-card:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Train and generate the model card
+        run: |
+          propensity train | tee train.txt
+          propensity sensitivity | tee sensitivity.txt
+          propensity card -o MODEL_CARD.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: model-card
+          path: MODEL_CARD.md
+      - name: Publish to the job summary
+        if: always()
+        run: |
+          {
+            echo '## Training run'
+            echo '```'
+            cat train.txt
+            echo '```'
+            echo '## Threshold sensitivity'
+            echo '```'
+            cat sensitivity.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
